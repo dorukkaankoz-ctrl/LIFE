@@ -1,0 +1,83 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>LIFE — P03 sahne testi</title><style>
+*{box-sizing:border-box}body{margin:0;background:#141b1d;color:#e5e9e1;font:14px system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}header,footer{display:flex;align-items:center;gap:10px;padding:10px 16px;background:#20292a;flex-wrap:wrap}header strong{letter-spacing:4px;color:#b5c8a2}header span:last-child{margin-left:auto;font-size:12px;color:#a9b7ab}main{flex:1;min-height:0;position:relative}canvas{width:100%;height:100%;display:block;touch-action:none}button{font:inherit;color:inherit;background:#34423b;border:1px solid #52665b;border-radius:7px;padding:8px 12px;cursor:pointer}button:disabled{opacity:.45}#dialog{position:absolute;right:12px;top:12px;max-width:min(250px,55%);padding:12px;border:1px solid #637469;border-radius:10px;background:#202a29ee;display:flex;flex-direction:column;gap:8px}#dialog[hidden]{display:none}#status{font-size:12px;color:#bcc9ba;flex:1}#rotate{display:none}@media(orientation:portrait){#rotate{display:block;color:#d2bb8e;font-size:11px}header,footer{padding:8px;gap:6px}}
+</style></head><body><header><strong>LIFE</strong><span id="sceneName">Oda</span><span> P03 · TEKNİK TEST</span></header><main><canvas id="view" aria-label="İzometrik sahne"></canvas><section id="dialog" hidden aria-live="polite"></section></main><footer><button id="minus">−</button><button id="plus">+</button><button id="center">Kamera</button><span id="status" role="status">Nesneye veya boş zemine dokun.</span><span id="rotate">Yatay ekran önerilir.</span></footer><script>
+const o = (id, label, x, y, w, h, ax, ay, dest) => ({ id, label, at: { x, y }, size: { x: w, y: h }, approach: { x: ax, y: ay }, dest });
+const scenes = {
+    bedroom: { id: 'bedroom', label: 'Oda', w: 9, h: 7, spawn: { x: 4, y: 4 }, objects: [o('bed', 'Yatak', 1, 1, 2, 3, 3, 2), o('desk', 'Bilgisayar', 5, 1, 3, 1, 6, 2), o('wardrobe', 'Gardırop', 0, 4, 1, 2, 1, 5), o('books', 'Kitaplık', 7, 3, 1, 2, 6, 3), o('scale', 'Tartı', 4, 1, 1, 1, 4, 2), o('door', 'Kapı', 8, 5, 1, 1, 7, 5)] },
+    bathroom: { id: 'bathroom', label: 'Banyo', w: 6, h: 5, spawn: { x: 3, y: 3 }, objects: [o('sink', 'Lavabo', 1, 0, 2, 1, 2, 1), o('shower', 'Duş', 4, 0, 2, 2, 3, 1), o('exit', 'Odaya dön', 5, 4, 1, 1, 4, 4, 'bedroom')] },
+    parking: { id: 'parking', label: 'Otopark', w: 9, h: 6, spawn: { x: 2, y: 4 }, objects: [o('car', 'Polo / sürücü kapısı', 4, 1, 3, 2, 4, 3, 'cockpit'), o('home', 'Eve dön', 0, 4, 1, 1, 1, 4, 'bedroom')] },
+    cockpit: { id: 'cockpit', label: 'Araç içi (şematik)', w: 6, h: 5, spawn: { x: 2, y: 3 }, objects: [o('office', 'İş yerine git', 1, 0, 2, 1, 2, 1, 'office'), o('uni', 'Üniversiteye git', 4, 0, 2, 1, 4, 1, 'university'), o('exit', 'Araçtan in', 5, 4, 1, 1, 4, 4, 'parking')] },
+    office: { id: 'office', label: 'İş yeri', w: 8, h: 6, spawn: { x: 4, y: 4 }, objects: [o('computer', 'Bilgisayar', 2, 1, 3, 1, 3, 2), o('exit', 'Araca dön', 7, 4, 1, 1, 6, 4, 'parking')] },
+    university: { id: 'university', label: 'Üniversite', w: 8, h: 6, spawn: { x: 4, y: 4 }, objects: [o('building', 'Üniversite (dekor)', 1, 0, 6, 2, 4, 2), o('exit', 'Araca dön', 7, 4, 1, 1, 6, 4, 'parking')] }
+};
+const same = (a, b) => a.x === b.x && a.y === b.y;
+const inside = (s, p) => Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h;
+const occupied = (s, p) => s.objects.some(o => p.x >= o.at.x && p.y >= o.at.y && p.x < o.at.x + o.size.x && p.y < o.at.y + o.size.y);
+const walkable = (s, p) => inside(s, p) && !occupied(s, p);
+const project = (p) => ({ x: (p.x - p.y) * 32, y: (p.x + p.y) * 16 });
+const unproject = (p) => ({ x: (p.x / 32 + p.y / 16) / 2, y: (p.y / 16 - p.x / 32) / 2 });
+const pick = (p) => { const q = unproject(p); return { x: Math.round(q.x), y: Math.round(q.y) }; };
+const key = (p) => `${p.x},${p.y}`;
+const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+function path(s, start, end) {
+    if (!walkable(s, start) || !walkable(s, end))
+        return null;
+    const open = [{ p: start, g: 0, f: distance(start, end) }], best = new Map([[key(start), 0]]), parents = new Map();
+    while (open.length) {
+        open.sort((a, b) => a.f - b.f || b.g - a.g);
+        const cur = open.shift();
+        if (cur.g !== best.get(key(cur.p)))
+            continue;
+        if (same(cur.p, end)) {
+            const out = [];
+            let p = end;
+            while (!same(p, start)) {
+                out.unshift(p);
+                p = parents.get(key(p));
+            }
+            return out;
+        }
+        for (const d of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) {
+            const p = { x: cur.p.x + d.x, y: cur.p.y + d.y }, g = cur.g + 1, k = key(p);
+            if (!walkable(s, p) || g >= (best.get(k) ?? Infinity))
+                continue;
+            best.set(k, g);
+            parents.set(k, cur.p);
+            open.push({ p, g, f: g + distance(p, end) });
+        }
+    }
+    return null;
+}
+function normalizeWorld(w) { const scene = Object.hasOwn(scenes, w.scene) ? scenes[w.scene] : scenes.bedroom; return { scene: scene.id, ...(walkable(scene, w) ? { x: w.x, y: w.y } : scene.spawn) }; }
+function objectAt(s, p) { return s.objects.find(o => p.x >= o.at.x && p.y >= o.at.y && p.x < o.at.x + o.size.x && p.y < o.at.y + o.size.y); }
+function arrival(s, id, at) { const o = s.objects.find(o => o.id === id); return o && same(o.approach, at) ? o : null; }
+function nextScene(s, id, choice) { const obj = s.objects.find(o => o.id === id); const target = s.id === 'bedroom' && id === 'door' && ['bathroom', 'parking'].includes(choice ?? '') ? choice : obj?.dest; return target && Object.hasOwn(scenes, target) ? scenes[target] : null; }
+
+const $=id=>document.getElementById(id), canvas=$('view'),ctx=canvas.getContext('2d'), dialog=$('dialog');
+let scene=scenes.bedroom, pos={...scene.spawn}, cell={...pos}, route=[], target=null, segment=null, lock=false, zoom=1, pan={x:0,y:0}, width=1,height=1,scale=1,origin={x:0,y:0},db=null,ready=false,saveQueue=Promise.resolve();
+const status=t=>{$('status').textContent=t};
+const note=t=>status(t+(db?'':' · Geçici oturum'));
+function persist(){if(!db)return;const snapshot={scene:scene.id,x:cell.x,y:cell.y};saveQueue=saveQueue.then(()=>commitWorld(db,snapshot)).catch(e=>{status('Kayıt başarısız: '+e.message);});}
+function setScene(s,p=s.spawn){scene=s;cell={...p};pos={...p};route=[];segment=null;target=null;zoom=1;pan={x:0,y:0};$('sceneName').textContent=s.label;dialog.hidden=true;}
+function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);width=r.width;height=r.height;canvas.width=Math.max(1,Math.round(width*d));canvas.height=Math.max(1,Math.round(height*d));ctx.setTransform(d,0,0,d,0,0);}
+new ResizeObserver(resize).observe(canvas);resize();
+function camera(){scale=Math.min(width/((scene.w+scene.h)*32+50),height/((scene.w+scene.h)*16+70))*zoom;origin={x:width/2-(scene.w-scene.h)*16*scale+pan.x,y:height/2-(scene.w+scene.h-2)*8*scale+pan.y+12*scale};}
+function poly(points,fill,stroke){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=.8;ctx.stroke();}}
+function drawTile(x,y){const p=project({x,y});poly([[p.x,p.y-16],[p.x+32,p.y],[p.x,p.y+16],[p.x-32,p.y]],(x+y)%2?'#625d4e':'#6d6757','#4a493f');}
+function geometry(o){const a=o.at,b={x:a.x+o.size.x,y:a.y},c={x:b.x,y:a.y+o.size.y},d={x:a.x,y:c.y};const points=[a,b,c,d].map(p=>{const q=project({x:p.x-.5,y:p.y-.5});return [q.x,q.y]});const h=o.id==='scale'?5:o.id==='door'||o.id==='exit'||o.id==='home'?38:23;const top=points.map(([x,y])=>[x,y-h]);return {points,top,h};}
+function prism(o){const {points,top,h}=geometry(o);const a=o.at;poly([points[1],points[2],top[2],top[1]],'#4a544a','#303c35');poly([points[2],points[3],top[3],top[2]],'#57675b','#303c35');poly(top,'#879580','#4f6053');const p=project({x:a.x+(o.size.x-1)/2,y:a.y+(o.size.y-1)/2});ctx.textAlign='center';ctx.font='bold 10px system-ui';ctx.fillStyle='#f4f4e9';ctx.fillText(o.label,p.x,p.y-h-5);}
+function actor(){const p=project(pos),bob=segment?Math.sin(performance.now()/65)*1.8:0;ctx.fillStyle='#2228';ctx.beginPath();ctx.ellipse(p.x,p.y,9,4,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#222b30';ctx.fillRect(p.x-5,p.y-12+bob,4,12);ctx.fillRect(p.x+1,p.y-12-bob,4,12);ctx.fillStyle='#9db2a1';ctx.fillRect(p.x-7,p.y-29,14,18);ctx.fillStyle='#c79a78';ctx.fillRect(p.x-5,p.y-39,10,10);ctx.fillStyle='#33302a';ctx.fillRect(p.x-5,p.y-40,10,4);}
+function render(){camera();ctx.clearRect(0,0,width,height);ctx.fillStyle='#192223';ctx.fillRect(0,0,width,height);ctx.save();ctx.translate(origin.x,origin.y);ctx.scale(scale,scale);for(let y=0;y<scene.h;y++)for(let x=0;x<scene.w;x++)drawTile(x,y);const items=scene.objects.map(o=>({z:o.at.x+o.at.y+o.size.x+o.size.y-2,draw:()=>prism(o)}));items.push({z:pos.x+pos.y,draw:actor});items.sort((a,b)=>a.z-b.z).forEach(i=>i.draw());ctx.restore();}
+function show(o){dialog.replaceChildren();const title=document.createElement('strong');title.textContent=o.label;dialog.append(title);const btn=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=fn;dialog.append(b);};if(scene.id==='bedroom'&&o.id==='door'){btn('Banyo',()=>transition(o,'bathroom'));btn('Dışarı çık',()=>transition(o,'parking'));}else if(o.dest){btn('Devam et',()=>transition(o));}else{const text=document.createElement('small');text.textContent='Etkileşim noktası testi. Gerçek görev, para veya XP kaydı oluşturulmaz.';dialog.append(text);}btn('Kapat',()=>{dialog.hidden=true;});dialog.hidden=false;}
+function transition(o,choice){if(lock||!arrival(scene,o.id,cell))return;const dest=nextScene(scene,o.id,choice);if(!dest)return;lock=true;dialog.hidden=true;note('Geçiş: '+dest.label);setTimeout(()=>{setScene(dest);persist();lock=false;note('Nesneye veya zemine dokun.');},650);}
+function finish(){if(target){const o=arrival(scene,target,cell);target=null;if(o)show(o);} }
+function navigate(p,hit){if(!ready||lock)return;dialog.hidden=true;const obj=hit??objectAt(scene,p),end=obj?.approach??p;if(!walkable(scene,end))return;const from=segment?segment.to:cell,steps=path(scene,from,end);if(steps===null){note('Bu noktaya ulaşılamıyor.');return;}route=steps;target=obj?.id??null;if(!segment&&!route.length)finish();}
+let last=performance.now();function frame(now){const dt=Math.min(now-last,50);last=now;if(ready&&!lock){if(!segment&&route.length)segment={from:{...cell},to:route.shift(),t:0};if(segment){segment.t=Math.min(1,segment.t+dt/170);pos={x:segment.from.x+(segment.to.x-segment.from.x)*segment.t,y:segment.from.y+(segment.to.y-segment.from.y)*segment.t};if(segment.t===1){cell={...segment.to};segment=null;persist();if(!route.length)finish();}}}render();requestAnimationFrame(frame);}requestAnimationFrame(frame);
+const pointers=new Map();let gesture=false,initial=null;const local=e=>{const r=canvas.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});const bound=z=>Math.min(2.5,Math.max(.65,z));
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);const p=local(e);pointers.set(e.pointerId,{start:p,last:p});if(pointers.size===1){gesture=false;initial=null;}else if(pointers.size===2){gesture=true;const [a,b]=[...pointers.values()].map(v=>v.last);initial={distance:dist(a,b),mid:mid(a,b),zoom,pan:{...pan}};}});
+canvas.addEventListener('pointermove',e=>{const v=pointers.get(e.pointerId);if(!v)return;const p=local(e),old=v.last;v.last=p;if(pointers.size===2&&initial){const [a,b]=[...pointers.values()].map(v=>v.last);const m=mid(a,b);zoom=bound(initial.zoom*dist(a,b)/Math.max(1,initial.distance));pan={x:initial.pan.x+m.x-initial.mid.x,y:initial.pan.y+m.y-initial.mid.y};}else if(pointers.size===1&&(gesture||dist(p,v.start)>7)){gesture=true;pan.x+=p.x-old.x;pan.y+=p.y-old.y;}});
+function hitObject(p){const contains=poly=>{let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,yi]=poly[i],[xj,yj]=poly[j];if((yi>p.y)!==(yj>p.y)&&p.x<(xj-xi)*(p.y-yi)/(yj-yi)+xi)inside=!inside;}return inside;};return [...scene.objects].sort((a,b)=>(b.at.x+b.at.y+b.size.x+b.size.y)-(a.at.x+a.at.y+a.size.x+a.size.y)).find(o=>{const {points,top}=geometry(o);return [top,[points[1],points[2],top[2],top[1]],[points[2],points[3],top[3],top[2]]].some(contains);});}
+canvas.addEventListener('pointerup',e=>{const p=local(e),tap=pointers.size===1&&!gesture;pointers.delete(e.pointerId);if(tap){camera();const q={x:(p.x-origin.x)/scale,y:(p.y-origin.y)/scale};navigate(pick(q),hitObject(q));}});canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);gesture=true;});canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=bound(zoom*Math.exp(-e.deltaY*.002));},{passive:false});$('plus').onclick=()=>zoom=bound(zoom*1.2);$('minus').onclick=()=>zoom=bound(zoom/1.2);$('center').onclick=()=>{zoom=1;pan={x:0,y:0};};
+ready=true;note('Dosya önizlemesi: kayıt kapalı. Nesneye veya zemine dokun.');
+
+</script></body></html>
